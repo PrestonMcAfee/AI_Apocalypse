@@ -1,0 +1,10 @@
+[Unit]
+Description=AI Apocalypse daily snapshot, hourly 10:07am-3:07pm Eastern on weekdays
+
+[Timer]
+OnCalendar=Mon..Fri 10..15:07 America/New_York
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

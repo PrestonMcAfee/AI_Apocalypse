@@ -1,0 +1,11 @@
+[Unit]
+Description=AI Apocalypse recalibration on Dec 1 and Dec 8, 2026 (after that day's snapshot)
+
+[Timer]
+OnCalendar=2026-12-01 17:43 America/New_York
+OnCalendar=2026-12-08 17:43 America/New_York
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

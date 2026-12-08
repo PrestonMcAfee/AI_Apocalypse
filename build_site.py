@@ -17,8 +17,11 @@ Method (risk-neutral, from option prices):
 import os
 import sys
 import json
+import shutil
+import io
+import urllib.request
 import math
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 
 import numpy as np
 import pandas as pd
@@ -39,7 +42,14 @@ SKEW_FILE = "skew_curve.csv"
 LAST_RUN_FILE = "last_run.json"       # quality of the best run for the latest market date
 RUN_WINDOW_ET = ("10:00", "15:55")
 INDEX_BASE_DATE = "2015-01-01"        # price chart "indexed" view: 100 = first close on/after this date
-INDEX_BASE_FILE = "index_base.json"   # base prices, fetched once from Yahoo and cached    # scheduled runs only while option quotes are live          # effective vol by moneyness (calibrates the backfill)
+INDEX_BASE_FILE = "index_base.json"   # base prices, fetched once from Yahoo and cached
+
+# Public web folder. Each render copies only the files the page uses into it,
+# so the web server never sees the virtual environment or the state files.
+SITE_DIR = os.environ.get("SITE_DIR", "site")
+SITE_FILES = ["explain1.svg", "explain2.svg", "explain3.svg", "explain4.svg",
+              "explain5.svg", "explain6.svg", "favicon.ico",
+              "build_site.py", "backfill_history.py"]    # scheduled runs only while option quotes are live          # effective vol by moneyness (calibrates the backfill)
 SKEW_GRID = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]   # K / spot
 TEMPLATE_FILE = "template.html"
 HORIZON_YEARS = 2.0
@@ -57,17 +67,50 @@ IV_BOUNDS = (0.03, 3.0)
 # ---------------------------------------------------------------------------
 # Market inputs
 # ---------------------------------------------------------------------------
-def get_current_2y_treasury_rate(default_rate=DEFAULT_RISK_FREE_RATE):
-    """Latest 2-Year US Treasury yield (Yahoo ticker 2YY=F, quoted in percent)."""
+FRED_2Y_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2&cosd={start}"
+
+
+def fetch_2y_yield_history(start="2020-01-01"):
+    """
+    Daily 2-Year Treasury constant-maturity yield as a decimal Series indexed by
+    date. Primary source: Federal Reserve (FRED series DGS2, no API key; about
+    a one-day publication lag). Fallback: Yahoo 2YY=F futures. None if both fail.
+    """
     try:
-        tk = yf.Ticker("2YY=F")
-        hist = tk.history(period="5d")
-        if not hist.empty:
-            rate_val = float(hist["Close"].iloc[-1])
-            if rate_val > 0:
-                return rate_val / 100.0
+        req = urllib.request.Request(FRED_2Y_URL.format(start=start),
+                                     headers={"User-Agent": "ai-apocalypse/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            df = pd.read_csv(io.StringIO(resp.read().decode("utf-8")))
+        dates = pd.to_datetime(df.iloc[:, 0], errors="coerce")
+        vals = pd.to_numeric(df.iloc[:, 1], errors="coerce")   # FRED marks holidays with "."
+        s = pd.Series(vals.values / 100.0, index=dates).dropna()
+        s = s[s.index.notna()].sort_index()
+        if not s.empty:
+            return s
+        print("Warning: FRED returned no 2-year yields.")
     except Exception as e:
-        print(f"Warning: Could not fetch 2Y rate ({e}).")
+        print(f"Warning: FRED 2-year yield unavailable ({e}).")
+    try:
+        df = yf.Ticker("2YY=F").history(start=start)
+        if not df.empty:
+            if df.index.tz is not None:
+                df.index = df.index.tz_localize(None)
+            return (df["Close"] / 100.0).dropna()
+    except Exception as e:
+        print(f"Warning: 2YY=F unavailable ({e}).")
+    return None
+
+
+def get_current_2y_treasury_rate(default_rate=DEFAULT_RISK_FREE_RATE):
+    """Latest 2-Year US Treasury yield (FRED DGS2, falling back to 2YY=F, then a default)."""
+    start = (pd.Timestamp.now() - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+    hist = fetch_2y_yield_history(start)
+    if hist is not None and not hist.empty and hist.iloc[-1] > 0:
+        age = (pd.Timestamp.now().normalize() - hist.index[-1]).days
+        if age <= 10:
+            print(f"2-year yield {hist.iloc[-1]:.2%} as of {hist.index[-1]:%Y-%m-%d}.")
+            return float(hist.iloc[-1])
+        print(f"Warning: latest 2-year yield is {age} days old.")
     print(f"Using default rate {default_rate:.3%}.")
     return default_rate
 
@@ -560,10 +603,27 @@ def render_site(table_rows, history_df, history52_df, market_date):
         price_json=format_chart_payload(history_df, "price", value_col="spot"),
         index_base_json=json.dumps(get_index_base()),
         market_date=market_date.strftime("%Y-%m-%d"),
-        timestamp=datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
+        timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
     )
     with open(OUTPUT_FILE, "w") as f:
         f.write(rendered)
+    publish_site()
+
+
+def publish_site():
+    """Copy index.html and its assets into SITE_DIR; each file is replaced atomically."""
+    if not SITE_DIR:
+        return
+    os.makedirs(SITE_DIR, exist_ok=True)
+    for name in SITE_FILES + [OUTPUT_FILE]:
+        if not os.path.exists(name):
+            print(f"  publish: {name} missing, skipped")
+            continue
+        tmp = os.path.join(SITE_DIR, f".{os.path.basename(name)}.tmp")
+        shutil.copyfile(name, tmp)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(SITE_DIR, os.path.basename(name)))
+    print(f"Published site to {os.path.abspath(SITE_DIR)}/")
 
 
 def set_output(name, value):
@@ -680,7 +740,7 @@ def main():
     with open(LAST_RUN_FILE, "w") as f:
         json.dump({"market_date": date_str, "n_clean": n_clean, "n_priced": len(priced),
                    "n_errors": n_errors, "complete": complete,
-                   "run_utc": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
+                   "run_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
                    "rows": [{k: v for k, v in r.items() if k != "skew"} for r in results]},
                   f, indent=1, default=_jsonable)
     set_output("updated", "true")

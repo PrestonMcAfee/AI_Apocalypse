@@ -42,6 +42,7 @@ import yfinance as yf
 from build_site import (
     TICKERS, HISTORY_FILE, HISTORY52_FILE, SKEW_FILE, SKEW_GRID, HORIZON_YEARS,
     DEFAULT_RISK_FREE_RATE, EQUITY_RISK_PREMIUM, INDEX_BETAS, lognormal_prob_below,
+    fetch_2y_yield_history,
 )
 
 START_YEAR = 2021
@@ -52,7 +53,7 @@ EWMA_HALFLIFE = 126                 # trading days (~6 months)
 W_SHORT = 0.30
 MIN_HISTORY_DAYS = 252
 DEFAULT_MULTIPLIER = 1.12 * 1.18    # old fixed factors; used only if a ticker has no live rows
-PRE_FUTURES_RATE = 0.0015           # 2Y yield before 2YY=F futures launched (Aug 2021)
+PRE_FUTURES_RATE = 0.0015           # fallback only (if FRED and Yahoo both fail): 2Y yield before Aug 2021
 FUTURES_START = pd.Timestamp("2021-08-16")
 COLS = ["date", "ticker", "spot", "target_strike", "prob_Q", "prob_P", "sigma_eff", "method"]
 COLS52 = ["date", "ticker", "spot", "high_52w", "target_strike", "prob_Q", "prob_P", "method"]
@@ -67,25 +68,22 @@ def sample_dates(first_live):
 
 
 def get_rates():
-    try:
-        df = yf.Ticker("2YY=F").history(start="2021-01-01")
-        if not df.empty:
-            if df.index.tz is not None:
-                df.index = df.index.tz_localize(None)
-            return df["Close"] / 100.0
-    except Exception as e:
-        print(f"Warning: no 2Y yield history ({e}); using {DEFAULT_RISK_FREE_RATE:.2%}.")
-    return None
+    """FRED DGS2 back to 2020 (covers the whole backfill); 2YY=F futures as a fallback."""
+    rates = fetch_2y_yield_history("2020-01-01")
+    if rates is None or rates.empty:
+        print(f"WARNING: no 2-year yield history; using {PRE_FUTURES_RATE:.2%} before "
+              f"{FUTURES_START:%Y-%m-%d} and {DEFAULT_RISK_FREE_RATE:.2%} after.")
+        return None
+    print(f"2-year yields {rates.index[0]:%Y-%m-%d} to {rates.index[-1]:%Y-%m-%d} ({len(rates)} days)")
+    return rates
 
 
 def rate_on(rates, d):
-    if d < FUTURES_START:
-        return PRE_FUTURES_RATE
     if rates is not None:
-        sub = rates[rates.index <= d].dropna()
+        sub = rates[rates.index <= d]
         if not sub.empty:
             return float(sub.iloc[-1])
-    return DEFAULT_RISK_FREE_RATE
+    return PRE_FUTURES_RATE if d < FUTURES_START else DEFAULT_RISK_FREE_RATE
 
 
 def ticker_frame(tk):

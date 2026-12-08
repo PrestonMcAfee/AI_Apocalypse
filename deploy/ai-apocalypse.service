@@ -1,0 +1,12 @@
+[Unit]
+Description=AI Apocalypse: daily option-implied drawdown snapshot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/deploy/run_daily.sh
+TimeoutStartSec=30min
+Nice=10

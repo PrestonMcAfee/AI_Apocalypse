@@ -1,0 +1,12 @@
+[Unit]
+Description=AI Apocalypse: recalibrate historical backfill
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/deploy/run_backfill.sh
+TimeoutStartSec=1h
+Nice=10
