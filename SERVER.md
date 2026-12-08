@@ -22,7 +22,6 @@ Runs the same Python code on an Ubuntu machine, with no GitHub connection:
 | `deploy/run_daily.sh`, `deploy/run_backfill.sh` | What the timers run (and what you run by hand) |
 | `deploy/*.service`, `deploy/*.timer` | systemd units (setup.sh fills in the path and user) |
 | `deploy/docker-compose.yml`, `deploy/nginx.conf` | Web server for `site/` |
-| `github_redirect/index.html` | Forwarding page for the old GitHub Pages address |
 
 ## Setup
 
@@ -74,7 +73,6 @@ Runs the same Python code on an Ubuntu machine, with no GitHub connection:
 
    Expect `Quality: 12/12 tickers priced from live quotes ... complete`.
 
-6. **Cut over GitHub** (see below).
 
 ## Day to day
 
@@ -99,18 +97,3 @@ deploy/run_backfill.sh                                # recalibrate history now
 - **Changing the code:** edit `build_site.py` or `template.html` in this folder,
   then `deploy/run_daily.sh --render-only` republishes. To refresh the formula
   images after editing `explain.py`: `.venv/bin/python explain.py`.
-
-## GitHub cutover
-
-Do this once the new site is working, so the old address forwards to it.
-
-1. In the repo, replace the root `index.html` with
-   `github_redirect/index.html`.
-2. Delete `.github/workflows/daily_update.yml` and
-   `.github/workflows/backfill.yml`, so GitHub stops running and pushing.
-3. **Settings → Pages → Build and deployment → Source:** change
-   "GitHub Actions" to **Deploy from a branch**, branch `main`, folder `/ (root)`.
-   Within a minute or two, https://prestonmcafee.github.io/AI_Apocalypse/
-   forwards to https://ai.mc4f.ee/.
-4. Optional: upload this folder's `build_site.py`, `backfill_history.py`,
-   `template.html` and `SERVER.md` so the public code matches what the server runs.
